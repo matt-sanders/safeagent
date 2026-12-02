@@ -27,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   python3-pip \
   python3-venv \
   wget \
+  jq \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Add our user with restricted privileges
