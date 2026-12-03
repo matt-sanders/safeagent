@@ -86,8 +86,16 @@ ARG NVM_VERSION=0.40.4
 RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v${NVM_VERSION}/install.sh | PROFILE=/home/$USERNAME/.zshrc bash
 
 # Install node & yarn
+# nvm only adds node to PATH when nvm.sh is sourced (from .zshrc), which RUN
+# steps never do. So we link the default version to a fixed path and put that
+# on PATH, letting Stack and Profile fragments use node/npm/npx directly, as
+# any user. A fragment that changes nvm's default version should re-point the
+# link: ln -sfn "$(dirname "$(dirname "$(nvm which default)")")" "$NVM_DIR/current"
 ARG NODE_VERSION=lts
-RUN bash -c "source /home/$USERNAME/.nvm/nvm.sh && nvm install $NODE_VERSION && npm install --global yarn"
+ENV NVM_DIR=/home/$USERNAME/.nvm
+RUN bash -c "source $NVM_DIR/nvm.sh && nvm install $NODE_VERSION && npm install --global yarn \
+  && ln -sfn \"\$(dirname \"\$(dirname \"\$(nvm which default)\")\")\" $NVM_DIR/current"
+ENV PATH="$NVM_DIR/current/bin:${PATH}"
 
 # Install pnpm
 RUN wget -qO- https://get.pnpm.io/install.sh | ENV="$HOME/.zshrc" SHELL="$(which sh)" sh -
