@@ -170,7 +170,7 @@ func newProjectInspectCommand(deps Deps) *cobra.Command {
 			}
 
 			fmt.Fprintln(out, "\nExclusions:")
-			return printExclusions(cmd, proj.Exclusions)
+			return printExclusions(cmd, proj)
 		},
 	}
 	addProjectFlag(c, &path)

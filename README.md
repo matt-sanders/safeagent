@@ -73,7 +73,8 @@ The Session mounts:
 - the Profile's Claude config folder, at `/claude`
 - the Profile's Mounts
 - the Project's Mounts (one at the same container path as a Profile Mount replaces it)
-- the Project's Exclusions, hidden as empty volumes (relative to the directory you started in)
+- the Stack's cache volume, at `~/.cache` (see [Package cache](#package-cache))
+- the Project's Exclusions, each hidden behind its own volume (relative to the directory you started in)
 
 The first Session that uses a new Profile runs Claude Code's normal `/login` flow. The login is saved in that Profile, so you only log in once per Profile. Credentials are always mounted, never built into an Image.
 
@@ -139,11 +140,17 @@ safeagent stack rebuild <name>
 
 `stack create` prompts for anything you leave out, with the node version prefilled as `lts`. The node version can't be changed later, so a Stack always means the same environment. Create a new Stack instead.
 
-`stack rm` refuses while any Project uses the Stack, and lists those Projects. Otherwise it removes the Stack, its folder and every Image built with it.
+`stack rm` refuses while any Project uses the Stack, and lists those Projects. Otherwise it removes the Stack, its folder, its cache volume and every Image built with it.
 
 `stack dockerfile` opens the Stack's Dockerfile fragment (`~/.safeagent/v2/stacks/<id>/Dockerfile`) in `$EDITOR` (falls back to `vim`), so you can install extra software. Its instructions are added to the Image build before the Profile's fragment. As with Profiles, you'll be offered a rebuild afterwards.
 
 `stack rebuild` rebuilds only the Images that already exist for that Stack.
+
+### Package cache
+
+Every Session mounts its Stack's cache volume (`safeagent-cache-<stack-id>`) at `~/.cache`, shared by every Project and worktree using the Stack. npm's cache and pnpm's store are pointed there, and yarn, uv and pip cache there by default. An install in a fresh worktree, including ones the agent creates mid-Session, mostly comes from the cache instead of the network.
+
+Images built before this feature still mount the volume, but npm and pnpm only use it once you've run `safeagent stack rebuild <name>`.
 
 ## Projects
 
@@ -180,18 +187,25 @@ A Project Mount at the same container path as one of the Profile's Mounts replac
 
 ### Exclusions
 
-Sometimes you will want to hide certain directories from the container. e.g. you might want to exclude your `build` directory so Claude doesn't pollute local builds, or `node_modules` so that you can install modules specific to the container.
+Sometimes you will want to hide certain directories from the container. e.g. you might want to exclude your `build` directory so Claude doesn't pollute local builds.
+
+`node_modules` is always excluded, in every Project, and can't be removed: the host's copy holds binaries built for the host's OS, so the container installs its own. `exclusions ls` lists it as `built in`.
 
 ```sh
 safeagent project exclusions ls [-p <path>]
 safeagent project exclusions add [<path>] [-p <path>]     # prompts for the path if omitted
 safeagent project exclusions rm <path> [-p <path>]
+safeagent project exclusions prune                        # across all Projects
 ```
 
 Exclusion paths must be relative and stay inside the directory (no absolute paths or `..`). They're cleaned when stored, so `./node_modules` and `node_modules/` are both stored as `node_modules`.
 
 > [!IMPORTANT]
 > Exclusions are relative to the directory the Session **starts** in, not the Project root. See [git worktrees](#git-worktrees) for why.
+
+Each Exclusion is backed by a named Docker volume, one per start directory and path. The Session sees an empty directory the first time, and whatever was put there (e.g. a Linux `node_modules`) is still there the next time you start a Session from the same directory. The host's copy is never touched.
+
+These volumes outlive the directories they belong to. `exclusions prune` removes the ones whose start directory no longer exists (e.g. a deleted worktree), whose Project was removed, or whose path is no longer excluded. Volumes a running Session still uses can't be removed; prune reports them and moves on.
 
 ## Images
 
@@ -262,11 +276,6 @@ safeagent
 
 ### Exclusions
 
-Exclusions are applied relative to the directory the Session starts in, not the Project root. So with the layout above, adding a `node_modules` Exclusion:
+Exclusions are applied relative to the directory the Session starts in, not the Project root. So with the layout above, the built-in `node_modules` Exclusion hides `branch-1/node_modules` when you start a Session from `my-repo/branch-1`, and `branch-2/node_modules` when you start from `my-repo/branch-2`. Each worktree gets its own volume, so it keeps its own container-only `node_modules` across Sessions. One Exclusion list works for every worktree, as long as you start each Session from the worktree's root. Start a Session from somewhere else (e.g. `my-repo/branch-1/src`) and the Exclusion points at `src/node_modules` instead.
 
-```sh
-cd my-repo
-safeagent project exclusions add node_modules
-```
-
-hides `branch-1/node_modules` when you start a Session from `my-repo/branch-1`, and `branch-2/node_modules` when you start from `my-repo/branch-2`. One Exclusion list works for every worktree, as long as you start each Session from the worktree's root. Start a Session from somewhere else (e.g. `my-repo/branch-1/src`) and the Exclusion points at `src/node_modules` instead.
+Worktrees the agent creates during a Session aren't covered, since the Session didn't start in them. Anything installed there lands on the host (Linux binaries included), but the [package cache](#package-cache) keeps those installs fast. Once you've deleted worktrees, run `safeagent project exclusions prune`.

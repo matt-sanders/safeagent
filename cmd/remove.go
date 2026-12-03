@@ -63,6 +63,9 @@ func newStackRmCommand(deps Deps) *cobra.Command {
 			if err := removeImages(cmd, deps, imgs); err != nil {
 				return err
 			}
+			if err := removeCacheVolume(cmd, deps, st.ID); err != nil {
+				return err
+			}
 			if err := store.Remove(st.ID); err != nil {
 				return err
 			}
@@ -70,6 +73,24 @@ func newStackRmCommand(deps Deps) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// removeCacheVolume removes the Stack's cache volume, if it has one.
+func removeCacheVolume(cmd *cobra.Command, deps Deps, stackID string) error {
+	volumes, err := deps.Docker.ListVolumes()
+	if err != nil {
+		return err
+	}
+	name := cacheVolumeName(stackID)
+	for _, v := range volumes {
+		if v.Name == name {
+			if err := deps.Docker.RemoveVolume(name); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Removed cache volume %s.\n", name)
+		}
+	}
+	return nil
 }
 
 // refuseIfUsed errors, listing the Project paths, when any Project matches.

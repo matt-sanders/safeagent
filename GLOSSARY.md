@@ -33,5 +33,5 @@ A host path that a Profile makes available inside every Session using that Profi
 _Avoid_: Volume, bind
 
 **Exclusion**:
-A path inside a Project that is hidden from Sessions.
+A path inside a Project that is hidden from Sessions behind a volume of its own. `node_modules` is a built-in Exclusion of every Project.
 _Avoid_: Ignore, exclude rule

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"safeagent/profile"
@@ -189,6 +190,29 @@ func (s *Store) save(projects []Project) error {
 	return nil
 }
 
+// BuiltinExclusions apply to every Project, whatever it stores, and can't be
+// removed. A host's node_modules is never right for the container: its
+// native binaries are built for the host's OS.
+var BuiltinExclusions = []string{"node_modules"}
+
+// IsBuiltinExclusion reports whether the cleaned path is a BuiltinExclusion.
+func IsBuiltinExclusion(clean string) bool {
+	return slices.Contains(BuiltinExclusions, clean)
+}
+
+// AllExclusions returns the Exclusions a Session of p gets: the
+// BuiltinExclusions, then p's own, without duplicates (a Project may have
+// stored node_modules before it was built in).
+func (p Project) AllExclusions() []string {
+	all := slices.Clone(BuiltinExclusions)
+	for _, e := range p.Exclusions {
+		if !slices.Contains(all, e) {
+			all = append(all, e)
+		}
+	}
+	return all
+}
+
 // CleanExclusion validates an Exclusion and returns it in canonical form.
 // Exclusions are relative to the directory a Session starts in, so absolute
 // paths and paths that climb out of it are rejected.
@@ -218,6 +242,9 @@ func (s *Store) AddExclusion(projectPath, exclusion string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if IsBuiltinExclusion(clean) {
+		return "", fmt.Errorf("%s is always excluded; there's no need to add it", clean)
+	}
 	for _, e := range p.Exclusions {
 		if e == clean {
 			return "", fmt.Errorf("%s is already excluded in project %s", clean, p.Path)
@@ -228,11 +255,15 @@ func (s *Store) AddExclusion(projectPath, exclusion string) (string, error) {
 }
 
 // RemoveExclusion removes an Exclusion from the Project at exactly
-// projectPath, erroring if it isn't there. It returns the stored form.
+// projectPath, erroring if it isn't there or is built in. It returns the
+// stored form.
 func (s *Store) RemoveExclusion(projectPath, exclusion string) (string, error) {
 	clean, err := CleanExclusion(exclusion)
 	if err != nil {
 		return "", err
+	}
+	if IsBuiltinExclusion(clean) {
+		return "", fmt.Errorf("%s is built in and can't be removed", clean)
 	}
 	p, err := s.Get(projectPath)
 	if err != nil {

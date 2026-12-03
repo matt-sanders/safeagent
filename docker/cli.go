@@ -103,9 +103,8 @@ func (CLI) RunTask(req TaskRequest) error {
 func mountArgs(mounts []Mount) []string {
 	var args []string
 	for _, m := range mounts {
-		if m.Source == "" {
-			// Anonymous volume: shadows the bind mount at this path.
-			args = append(args, "-v", m.Target)
+		if m.Volume != "" {
+			args = append(args, "-v", fmt.Sprintf("%s:%s", m.Volume, m.Target))
 		} else {
 			args = append(args, "-v", fmt.Sprintf("%s:%s", m.Source, m.Target))
 		}
@@ -176,6 +175,60 @@ func (CLI) ListContainers() ([]Container, error) {
 		containers = append(containers, c)
 	}
 	return containers, nil
+}
+
+// EnsureVolume creates the volume unless it exists, then chowns its root to
+// VolumeOwner from a throwaway root container of req.Image. A volume whose
+// chown fails is removed again, so the next Session retries from scratch.
+func (CLI) EnsureVolume(req VolumeRequest) error {
+	if exec.Command("docker", "volume", "inspect", req.Name).Run() == nil {
+		return nil
+	}
+	args := []string{"volume", "create"}
+	for _, k := range sortedKeys(req.Labels) {
+		args = append(args, "--label", fmt.Sprintf("%s=%s", k, req.Labels[k]))
+	}
+	args = append(args, req.Name)
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("creating volume %s: %w: %s", req.Name, err, strings.TrimSpace(string(out)))
+	}
+	out, err := exec.Command("docker", "run", "--rm", "--user", "root", "--entrypoint", "chown",
+		"-v", req.Name+":/volume", req.Image, VolumeOwner, "/volume").CombinedOutput()
+	if err != nil {
+		_ = exec.Command("docker", "volume", "rm", req.Name).Run()
+		return fmt.Errorf("setting the owner of volume %s: %w: %s", req.Name, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// ListVolumes returns the volumes labelled with LabelVolume.
+func (CLI) ListVolumes() ([]Volume, error) {
+	out, err := exec.Command("docker", "volume", "ls", "--quiet", "--filter", "label="+LabelVolume).Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker volume ls failed: %w", err)
+	}
+	names := strings.Fields(string(out))
+	if len(names) == 0 {
+		return nil, nil
+	}
+	out, err = exec.Command("docker", append([]string{"volume", "inspect"}, names...)...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker volume inspect failed: %w", err)
+	}
+	var volumes []Volume
+	if err := json.Unmarshal(out, &volumes); err != nil {
+		return nil, fmt.Errorf("parsing docker volume inspect: %w", err)
+	}
+	sort.Slice(volumes, func(i, j int) bool { return volumes[i].Name < volumes[j].Name })
+	return volumes, nil
+}
+
+// RemoveVolume removes a volume.
+func (CLI) RemoveVolume(name string) error {
+	if out, err := exec.Command("docker", "volume", "rm", name).CombinedOutput(); err != nil {
+		return fmt.Errorf("removing volume %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func sortedKeys(m map[string]string) []string {

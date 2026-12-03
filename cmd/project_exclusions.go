@@ -1,8 +1,14 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 
+	"safeagent/docker"
 	"safeagent/project"
 	"safeagent/table"
 
@@ -18,24 +24,26 @@ func newProjectExclusionsCommand(deps Deps) *cobra.Command {
 		Use:   "exclusions",
 		Short: "Manage the paths hidden from Sessions (e.g. node_modules)",
 	}
-	c.AddCommand(newExclusionsLsCommand(deps), newExclusionsAddCommand(deps), newExclusionsRmCommand(deps))
+	c.AddCommand(newExclusionsLsCommand(deps), newExclusionsAddCommand(deps), newExclusionsRmCommand(deps), newExclusionsPruneCommand(deps))
 	return c
 }
 
-// printExclusions writes the Exclusions table followed by the note, or an
-// empty-state sentence.
-func printExclusions(cmd *cobra.Command, exclusions []string) error {
+// printExclusions writes the table of every Exclusion p's Sessions get,
+// marking the built-in ones, followed by the note.
+func printExclusions(cmd *cobra.Command, p project.Project) error {
 	out := cmd.OutOrStdout()
-	rows := make([][]string, len(exclusions))
-	for i, e := range exclusions {
-		rows[i] = []string{e}
+	var rows [][]string
+	for _, e := range p.AllExclusions() {
+		source := "project"
+		if project.IsBuiltinExclusion(e) {
+			source = "built in"
+		}
+		rows = append(rows, []string{e, source})
 	}
-	if err := table.Print(out, "No exclusions.", []string{"PATH"}, rows); err != nil {
+	if err := table.Print(out, "No exclusions.", []string{"PATH", "SOURCE"}, rows); err != nil {
 		return err
 	}
-	if len(rows) > 0 {
-		fmt.Fprintf(out, "\n%s\n", exclusionsNote)
-	}
+	fmt.Fprintf(out, "\n%s\n", exclusionsNote)
 	return nil
 }
 
@@ -50,7 +58,7 @@ func newExclusionsLsCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printExclusions(cmd, p.Exclusions)
+			return printExclusions(cmd, p)
 		},
 	}
 	addProjectFlag(c, &path)
@@ -117,4 +125,71 @@ func newExclusionsRmCommand(deps Deps) *cobra.Command {
 	}
 	addProjectFlag(c, &path)
 	return c
+}
+
+func newExclusionsPruneCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "prune",
+		Short: "Remove the volumes of Exclusions that are gone (e.g. deleted worktrees), across all Projects",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			volumes, err := deps.Docker.ListVolumes()
+			if err != nil {
+				return err
+			}
+			projects, err := project.NewStore(deps.ConfigRoot).List()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			removed, failed := 0, 0
+			for _, v := range volumes {
+				if v.Labels[docker.LabelVolume] != docker.VolumeExclusion {
+					continue
+				}
+				reason, err := staleExclusionReason(v, projects)
+				if err != nil {
+					return err
+				}
+				if reason == "" {
+					continue
+				}
+				target := filepath.Join(v.Labels[docker.LabelExclusionDir], v.Labels[docker.LabelExclusionPath])
+				if err := deps.Docker.RemoveVolume(v.Name); err != nil {
+					fmt.Fprintf(out, "Could not remove the volume for %s: %v\n", target, err)
+					failed++
+					continue
+				}
+				fmt.Fprintf(out, "Removed the volume for %s (%s).\n", target, reason)
+				removed++
+			}
+			if removed == 0 && failed == 0 {
+				fmt.Fprintln(out, "No exclusion volumes to prune.")
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d exclusion volume(s) could not be removed (is a Session still using them?)", failed)
+			}
+			return nil
+		},
+	}
+}
+
+// staleExclusionReason says why an Exclusion volume is no longer needed, or
+// returns "" if it still is: its start directory is gone, its Project is gone,
+// or the Project no longer has that Exclusion.
+func staleExclusionReason(v docker.Volume, projects []project.Project) (string, error) {
+	dir := v.Labels[docker.LabelExclusionDir]
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return "directory no longer exists", nil
+	} else if err != nil {
+		return "", fmt.Errorf("checking %s: %w", dir, err)
+	}
+	i := slices.IndexFunc(projects, func(p project.Project) bool { return p.Path == v.Labels[docker.LabelProject] })
+	if i < 0 {
+		return "project no longer exists", nil
+	}
+	if !slices.Contains(projects[i].AllExclusions(), v.Labels[docker.LabelExclusionPath]) {
+		return "no longer excluded", nil
+	}
+	return "", nil
 }

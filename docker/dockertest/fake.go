@@ -16,24 +16,31 @@ import (
 type Fake struct {
 	images     map[string]bool
 	containers []docker.Container
+	volumes    map[string]docker.Volume
 
 	Builds  []docker.BuildRequest
 	Runs    []docker.RunRequest
 	Tasks   []docker.TaskRequest
 	Removed []string
+	// Ensured records every EnsureVolume call; RemovedVolumes every
+	// RemoveVolume call.
+	Ensured        []docker.VolumeRequest
+	RemovedVolumes []string
 
 	// Errors injected per operation, returned instead of acting.
 	BuildErr  error
 	RunErr    error
 	TaskErr   error
 	RemoveErr error
+	// RemoveVolumeErr, keyed by volume name, fails that volume's removal.
+	RemoveVolumeErr map[string]error
 }
 
 var _ docker.Docker = (*Fake)(nil)
 
 // New returns an empty Fake.
 func New() *Fake {
-	return &Fake{images: map[string]bool{}}
+	return &Fake{images: map[string]bool{}, volumes: map[string]docker.Volume{}}
 }
 
 // AddImage preloads an image reference.
@@ -123,4 +130,51 @@ func (f *Fake) ListContainers() ([]docker.Container, error) {
 // ImageExists reports whether the image is in the fake.
 func (f *Fake) ImageExists(ref string) (bool, error) {
 	return f.images[ref], nil
+}
+
+// AddVolume preloads a volume.
+func (f *Fake) AddVolume(v docker.Volume) {
+	f.volumes[v.Name] = docker.Volume{Name: v.Name, Labels: maps.Clone(v.Labels)}
+}
+
+// HasVolume reports whether the volume currently exists in the fake.
+func (f *Fake) HasVolume(name string) bool {
+	_, ok := f.volumes[name]
+	return ok
+}
+
+// EnsureVolume records the request and creates the volume if it is missing.
+func (f *Fake) EnsureVolume(req docker.VolumeRequest) error {
+	req.Labels = maps.Clone(req.Labels)
+	f.Ensured = append(f.Ensured, req)
+	if _, ok := f.volumes[req.Name]; !ok {
+		f.volumes[req.Name] = docker.Volume{Name: req.Name, Labels: maps.Clone(req.Labels)}
+	}
+	return nil
+}
+
+// ListVolumes returns volumes carrying LabelVolume, sorted by name.
+func (f *Fake) ListVolumes() ([]docker.Volume, error) {
+	var out []docker.Volume
+	for _, name := range slices.Sorted(maps.Keys(f.volumes)) {
+		v := f.volumes[name]
+		if _, ok := v.Labels[docker.LabelVolume]; ok {
+			out = append(out, docker.Volume{Name: v.Name, Labels: maps.Clone(v.Labels)})
+		}
+	}
+	return out, nil
+}
+
+// RemoveVolume records the removal and drops the volume. Removing a missing
+// volume is an error, as with `docker volume rm`.
+func (f *Fake) RemoveVolume(name string) error {
+	f.RemovedVolumes = append(f.RemovedVolumes, name)
+	if err := f.RemoveVolumeErr[name]; err != nil {
+		return err
+	}
+	if _, ok := f.volumes[name]; !ok {
+		return fmt.Errorf("no such volume: %s", name)
+	}
+	delete(f.volumes, name)
+	return nil
 }

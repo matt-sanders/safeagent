@@ -3,7 +3,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"safeagent/docker"
 	"safeagent/image"
@@ -56,9 +55,14 @@ func startSession(cmd *cobra.Command, deps Deps, opts sessionOptions) error {
 		}
 	}
 
-	req, err := sessionRunRequest(deps, p, cwd, opts.shell)
+	req, volumes, err := sessionRunRequest(deps, p, cwd, opts.shell)
 	if err != nil {
 		return err
+	}
+	for _, v := range volumes {
+		if err := deps.Docker.EnsureVolume(v); err != nil {
+			return err
+		}
 	}
 	what := "Claude"
 	if opts.shell {
@@ -126,38 +130,33 @@ func sessionLabels(p project.Project) map[string]string {
 // sessionRunRequest assembles everything Docker needs to run a Session of p
 // started from cwd: the Project's Image, cwd as the working directory, the
 // session mounts, the labels and the command (Claude, or a shell when shell
-// is true). Anything that depends on cwd (e.g. Exclusions) belongs here; mounts
-// that depend only on the Project belong in sessionMounts.
-func sessionRunRequest(deps Deps, p project.Project, cwd string, shell bool) (docker.RunRequest, error) {
+// is true). It also returns the named volumes the mounts use, which must exist
+// before the run. Anything that depends on cwd (e.g. Exclusions) belongs here;
+// mounts that depend only on the Project belong in sessionMounts.
+func sessionRunRequest(deps Deps, p project.Project, cwd string, shell bool) (docker.RunRequest, []docker.VolumeRequest, error) {
 	mounts, err := sessionMounts(deps, p)
 	if err != nil {
-		return docker.RunRequest{}, err
+		return docker.RunRequest{}, nil, err
 	}
 	if err := checkProfileMountsAvoidProject(p, mounts); err != nil {
-		return docker.RunRequest{}, err
+		return docker.RunRequest{}, nil, err
 	}
+	img := image.Ref(p.StackID, p.ProfileID)
 	req := docker.RunRequest{
-		Image:   image.Ref(p.StackID, p.ProfileID),
+		Image:   img,
 		Workdir: cwd,
 		Mounts:  mounts,
 		Labels:  sessionLabels(p),
 	}
-	req.Mounts = append(req.Mounts, exclusionMounts(p, cwd)...)
+	var volumes []docker.VolumeRequest
+	for _, v := range sessionVolumes(p, img, cwd) {
+		req.Mounts = append(req.Mounts, docker.Mount{Volume: v.req.Name, Target: v.target})
+		volumes = append(volumes, v.req)
+	}
 	if !shell {
 		req.Command = claudeCommand
 	}
-	return req, nil
-}
-
-// exclusionMounts hides each of p's Exclusions with an anonymous volume at
-// that path relative to cwd (not the Project path), so they work per
-// worktree or subdirectory.
-func exclusionMounts(p project.Project, cwd string) []docker.Mount {
-	mounts := make([]docker.Mount, len(p.Exclusions))
-	for i, e := range p.Exclusions {
-		mounts[i] = docker.Mount{Target: filepath.Join(cwd, e)}
-	}
-	return mounts
+	return req, volumes, nil
 }
 
 // checkProfileMountsAvoidProject fails when a Profile Mount targets the

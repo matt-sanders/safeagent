@@ -116,7 +116,13 @@ func TestStartRunsWithProjectMountClaudeMountWorkdirAndLabels(t *testing.T) {
 		{Source: root, Target: root},
 		{Source: filepath.Join(env.ConfigRoot, "profiles", pid, "claude"), Target: "/claude"},
 		{Source: filepath.Join(env.ConfigRoot, "claude-install"), Target: "/home/developer/.local/share/claude"},
+		{Volume: "safeagent-cache-" + sid, Target: "/home/developer/.cache"},
 	}
+	// The built-in node_modules exclusion comes last, with a generated name.
+	if n := len(run.Mounts); n == 0 || run.Mounts[n-1].Target != filepath.Join(sub, "node_modules") || run.Mounts[n-1].Volume == "" {
+		t.Fatalf("expected the built-in node_modules volume last, got %+v", run.Mounts)
+	}
+	run.Mounts = run.Mounts[:len(run.Mounts)-1]
 	if !slices.Equal(run.Mounts, wantMounts) {
 		t.Fatalf("mounts %+v, want %+v", run.Mounts, wantMounts)
 	}
@@ -231,5 +237,36 @@ func TestStartingWithABuiltImageSkipsTheInstall(t *testing.T) {
 
 	if len(env.Docker.Tasks) != 0 {
 		t.Fatalf("expected no install task, got %+v", env.Docker.Tasks)
+	}
+}
+
+func TestStartEnsuresTheStackCacheVolumeBeforeRunning(t *testing.T) {
+	env := setup(t)
+	env.MustRun("project", "create", "--profile", "work", "--stack", "node22")
+	env.MustRun()
+	env.MustRun()
+
+	sid, pid := stackID(t, env, "node22"), profileID(t, env, "work")
+	want := docker.VolumeRequest{
+		Name:   "safeagent-cache-" + sid,
+		Image:  "safeagent/" + sid + ":" + pid,
+		Labels: map[string]string{docker.LabelVolume: docker.VolumeCache, docker.LabelStack: sid},
+	}
+	var caches []docker.VolumeRequest
+	for _, r := range env.Docker.Ensured {
+		if r.Labels[docker.LabelVolume] == docker.VolumeCache {
+			caches = append(caches, r)
+		}
+	}
+	if len(caches) != 2 {
+		t.Fatalf("expected the cache volume ensured once per session, got %+v", env.Docker.Ensured)
+	}
+	for _, got := range caches {
+		if got.Name != want.Name || got.Image != want.Image || !maps.Equal(got.Labels, want.Labels) {
+			t.Fatalf("ensured %+v, want %+v", got, want)
+		}
+	}
+	if !env.Docker.HasVolume(want.Name) {
+		t.Fatal("cache volume should exist after a session")
 	}
 }

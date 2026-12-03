@@ -100,6 +100,13 @@ ENV PATH="$NVM_DIR/current/bin:${PATH}"
 # Install pnpm
 RUN wget -qO- https://get.pnpm.io/install.sh | ENV="$HOME/.zshrc" SHELL="$(which sh)" sh -
 
+# Package caches. Sessions mount their Stack's cache volume at ~/.cache, so
+# installs in a fresh worktree come mostly from the cache. yarn, uv and pip
+# already cache there; point npm's cache and pnpm's store there too.
+ENV npm_config_cache=/home/$USERNAME/.cache/npm
+RUN mkdir -p /home/$USERNAME/.cache /home/$USERNAME/.config/pnpm \
+  && echo "store-dir=/home/$USERNAME/.cache/pnpm/store" >> /home/$USERNAME/.config/pnpm/rc
+
 # {{STACK_EXTENSIONS}}
 
 # {{PROFILE_EXTENSIONS}}

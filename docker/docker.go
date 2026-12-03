@@ -15,6 +15,24 @@ const (
 	LabelStack   = "safeagent.v2.stack"
 )
 
+// Labels set on the named volumes safeagent creates, so they can be listed
+// and pruned. LabelVolume holds the volume's kind (VolumeExclusion or
+// VolumeCache); exclusion volumes also carry LabelProject and the two below,
+// and cache volumes carry LabelStack.
+const (
+	LabelVolume        = "safeagent.v2.volume"
+	LabelExclusionDir  = "safeagent.v2.exclusion.dir"
+	LabelExclusionPath = "safeagent.v2.exclusion.path"
+
+	VolumeExclusion = "exclusion"
+	VolumeCache     = "cache"
+)
+
+// VolumeOwner is the uid:gid of the user every Image runs as (see the base
+// Dockerfile). New volumes are handed to it, since Docker creates them owned
+// by root.
+const VolumeOwner = "1000:1000"
+
 // Docker is everything safeagent asks of Docker.
 type Docker interface {
 	// BuildImage builds an image from an in-memory Dockerfile.
@@ -34,6 +52,27 @@ type Docker interface {
 	ListContainers() ([]Container, error)
 	// ImageExists reports whether an image with the reference exists locally.
 	ImageExists(ref string) (bool, error)
+	// EnsureVolume creates the named volume with its labels unless it
+	// already exists, and hands a new volume to VolumeOwner.
+	EnsureVolume(req VolumeRequest) error
+	// ListVolumes returns every volume carrying LabelVolume.
+	ListVolumes() ([]Volume, error)
+	// RemoveVolume removes a volume by name.
+	RemoveVolume(name string) error
+}
+
+// VolumeRequest describes a named volume a Session needs. Image is the Image
+// used to set the new volume's owner.
+type VolumeRequest struct {
+	Name   string
+	Labels map[string]string
+	Image  string
+}
+
+// Volume is a named volume safeagent created.
+type Volume struct {
+	Name   string
+	Labels map[string]string
 }
 
 // BuildRequest describes an image build.
@@ -54,10 +93,11 @@ type TaskRequest struct {
 	Script string
 }
 
-// Mount is a bind mount from host to container. An empty Source means an
-// anonymous volume at Target (used to hide Exclusions).
+// Mount makes Source (a host path) available at Target. When Volume is set,
+// the named volume is mounted at Target instead and Source is unused.
 type Mount struct {
 	Source string
+	Volume string
 	Target string
 }
 

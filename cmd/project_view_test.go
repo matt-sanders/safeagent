@@ -57,7 +57,9 @@ func TestProjectInspectWithFlagShowsDetailsAndBaseMounts(t *testing.T) {
 		claude + "  /claude\n" +
 		install + strings.Repeat(" ", len(claude)-len(install)) + "  /home/developer/.local/share/claude\n" +
 		"\nExclusions:\n" +
-		"No exclusions.\n"
+		"PATH          SOURCE\n" +
+		"node_modules  built in\n" +
+		"\n" + exclusionsNote + "\n"
 	if out != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
 	}

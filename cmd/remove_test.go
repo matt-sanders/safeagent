@@ -3,6 +3,7 @@ package cmd_test
 import (
 	"os"
 	"path/filepath"
+	"safeagent/docker"
 	"strings"
 	"testing"
 )
@@ -139,4 +140,27 @@ func TestStackRmUnknownNameErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `no stack named "nope"`) {
 		t.Fatalf("expected unknown-name error, got %v", err)
 	}
+}
+
+func TestStackRmRemovesItsCacheVolumeOnly(t *testing.T) {
+	env := setup(t)
+	env.MustRun("stack", "create", "--name", "py", "--node", "20")
+	node22, py := stackID(t, env, "node22"), stackID(t, env, "py")
+	for _, id := range []string{node22, py} {
+		env.Docker.AddVolume(docker.Volume{Name: "safeagent-cache-" + id, Labels: map[string]string{
+			docker.LabelVolume: docker.VolumeCache, docker.LabelStack: id,
+		}})
+	}
+
+	out := env.MustRun("stack", "rm", "node22")
+
+	if env.Docker.HasVolume("safeagent-cache-"+node22) || !strings.Contains(out, "Removed cache volume") {
+		t.Fatalf("expected node22's cache volume removed, output:\n%s", out)
+	}
+	if !env.Docker.HasVolume("safeagent-cache-" + py) {
+		t.Fatal("another Stack's cache volume was removed")
+	}
+	// A Stack that never ran a Session has no cache volume; rm still works.
+	env.MustRun("stack", "create", "--name", "fresh", "--node", "20")
+	env.MustRun("stack", "rm", "fresh")
 }
