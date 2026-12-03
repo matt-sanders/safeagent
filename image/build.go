@@ -2,7 +2,9 @@ package image
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"safeagent/docker"
 	"safeagent/profile"
@@ -27,19 +29,62 @@ func Dockerfile(configRoot string, st stack.Stack, p profile.Profile) (string, e
 	return docker.ComposeDockerfile(stackExtra, profileExtra), nil
 }
 
+// ClaudeInstallMountPath is where every Session sees the shared Claude
+// install folder: Claude Code's own versions folder.
+const ClaudeInstallMountPath = "/home/developer/.local/share/claude"
+
+// claudeInstallScript installs (or updates to) the latest Claude Code.
+const claudeInstallScript = "curl -fsSL https://claude.ai/install.sh | bash"
+
+// ClaudeInstallDir is the host folder, shared by every Image and Session, that
+// holds Claude Code's installed versions. Keeping it outside the Images means
+// Claude's auto-updates persist across Sessions without a rebuild.
+func ClaudeInstallDir(configRoot string) string {
+	return filepath.Join(configRoot, "claude-install")
+}
+
+// ClaudeInstallMount returns the Session mount for the shared Claude install
+// folder, creating the host folder if needed (Docker would otherwise create it
+// owned by root).
+func ClaudeInstallMount(configRoot string) (docker.Mount, error) {
+	dir := ClaudeInstallDir(configRoot)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return docker.Mount{}, err
+	}
+	return docker.Mount{Source: dir, Target: ClaudeInstallMountPath}, nil
+}
+
 // Build builds (or rebuilds) the Image of st and p, tagged Ref(st.ID, p.ID),
-// with the Stack's node version as a build arg. Nothing secret is ever part of
-// the build: credentials are mounted at run time instead.
+// with the Stack's node version as a build arg, then installs the latest
+// Claude Code into the shared install folder from a throwaway container of the
+// new Image. Nothing secret is ever part of the build: credentials are mounted
+// at run time instead.
 func Build(d docker.Docker, configRoot string, st stack.Stack, p profile.Profile) error {
 	dockerfile, err := Dockerfile(configRoot, st, p)
 	if err != nil {
 		return err
 	}
-	return d.BuildImage(docker.BuildRequest{
-		Tag:        Ref(st.ID, p.ID),
-		Dockerfile: dockerfile,
-		BuildArgs:  map[string]string{NodeVersionArg: st.Node},
-	})
+	ref := Ref(st.ID, p.ID)
+	if err := d.BuildImage(docker.BuildRequest{
+		Tag:          ref,
+		Dockerfile:   dockerfile,
+		BuildArgs:    map[string]string{NodeVersionArg: st.Node},
+		ContextFiles: map[string]string{docker.EntrypointFile: docker.Entrypoint},
+	}); err != nil {
+		return err
+	}
+	mount, err := ClaudeInstallMount(configRoot)
+	if err != nil {
+		return err
+	}
+	if err := d.RunTask(docker.TaskRequest{
+		Image:  ref,
+		Mounts: []docker.Mount{mount},
+		Script: claudeInstallScript,
+	}); err != nil {
+		return fmt.Errorf("installing Claude Code: %w", err)
+	}
+	return nil
 }
 
 func readFragment(path string) (string, error) {

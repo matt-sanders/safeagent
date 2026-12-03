@@ -43,6 +43,7 @@ func TestProjectInspectWithFlagShowsDetailsAndBaseMounts(t *testing.T) {
 	dir := mkdir(t, filepath.Join(t.TempDir(), "app"))
 	env.MustRun("project", "create", "-p", dir, "--profile", "work", "--stack", "node22")
 	claude := filepath.Join(env.ConfigRoot, "profiles", profileID(t, env, "work"), "claude")
+	install := filepath.Join(env.ConfigRoot, "claude-install")
 
 	out := env.MustRun("project", "inspect", "-p", dir)
 
@@ -54,6 +55,7 @@ func TestProjectInspectWithFlagShowsDetailsAndBaseMounts(t *testing.T) {
 		"HOST PATH" + strings.Repeat(" ", len(claude)-9) + "  CONTAINER PATH\n" +
 		dir + strings.Repeat(" ", len(claude)-len(dir)) + "  " + dir + "\n" +
 		claude + "  /claude\n" +
+		install + strings.Repeat(" ", len(claude)-len(install)) + "  /home/developer/.local/share/claude\n" +
 		"\nExclusions:\n" +
 		"No exclusions.\n"
 	if out != want {

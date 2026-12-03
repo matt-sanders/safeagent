@@ -10,6 +10,17 @@ import (
 //go:embed Dockerfile
 var BaseDockerfile string
 
+// Entrypoint is the container entrypoint script the base Dockerfile copies in
+// from the build context (as EntrypointFile). It points ~/.local/bin/claude at
+// the newest version in the shared Claude install folder, then runs the
+// command it was given.
+//
+//go:embed entrypoint.sh
+var Entrypoint string
+
+// EntrypointFile is Entrypoint's file name in the build context.
+const EntrypointFile = "entrypoint.sh"
+
 const (
 	stackMarker   = "# {{STACK_EXTENSIONS}}\n"
 	profileMarker = "# {{PROFILE_EXTENSIONS}}\n"

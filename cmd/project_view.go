@@ -69,8 +69,8 @@ func imageState(deps Deps, proj project.Project) (string, error) {
 }
 
 // sessionMounts returns the mounts a Session in proj gets: the Project at its
-// own path, the Profile's Claude config folder at /claude, the Profile's Mounts,
-// then the Project's Mounts. A Project Mount replaces a Profile Mount at the
+// own path, the Profile's Claude config folder at /claude, the shared Claude
+// install folder, the Profile's Mounts, then the Project's Mounts. A Project Mount replaces a Profile Mount at the
 // same container path. It errors if the Profile no longer exists.
 func sessionMounts(deps Deps, proj project.Project) ([]docker.Mount, error) {
 	store := profile.NewStore(deps.ConfigRoot)
@@ -78,9 +78,14 @@ func sessionMounts(deps Deps, proj project.Project) ([]docker.Mount, error) {
 	if err != nil {
 		return nil, err
 	}
+	install, err := image.ClaudeInstallMount(deps.ConfigRoot)
+	if err != nil {
+		return nil, err
+	}
 	mounts := []docker.Mount{
 		{Source: proj.Path, Target: proj.Path},
 		{Source: store.ClaudeDir(prof.ID), Target: profile.ClaudeMountPath},
+		install,
 	}
 	for _, m := range prof.Mounts {
 		replaced := slices.ContainsFunc(proj.Mounts, func(own profile.Mount) bool {

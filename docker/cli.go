@@ -43,6 +43,12 @@ func (CLI) BuildImage(req BuildRequest) error {
 		return fmt.Errorf("failed to write Dockerfile: %w", err)
 	}
 
+	for _, name := range sortedKeys(req.ContextFiles) {
+		if err := os.WriteFile(filepath.Join(tmpDir, name), []byte(req.ContextFiles[name]), 0600); err != nil {
+			return fmt.Errorf("failed to write %s: %w", name, err)
+		}
+	}
+
 	args := []string{"build", "-t", req.Tag, "-f", dockerfilePath}
 	for _, k := range sortedKeys(req.BuildArgs) {
 		args = append(args, "--build-arg", fmt.Sprintf("%s=%s", k, req.BuildArgs[k]))
@@ -65,14 +71,7 @@ func (CLI) Run(req RunRequest) error {
 	for _, k := range sortedKeys(req.Labels) {
 		args = append(args, "--label", fmt.Sprintf("%s=%s", k, req.Labels[k]))
 	}
-	for _, m := range req.Mounts {
-		if m.Source == "" {
-			// Anonymous volume: shadows the bind mount at this path.
-			args = append(args, "-v", m.Target)
-		} else {
-			args = append(args, "-v", fmt.Sprintf("%s:%s", m.Source, m.Target))
-		}
-	}
+	args = append(args, mountArgs(req.Mounts)...)
 	args = append(args, req.Image)
 	if len(req.Command) > 0 {
 		args = append(args, "-ic", strings.Join(req.Command, " "))
@@ -83,6 +82,35 @@ func (CLI) Run(req RunRequest) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// RunTask runs req.Script with bash in an ephemeral, non-interactive
+// container, streaming its output.
+func (CLI) RunTask(req TaskRequest) error {
+	args := []string{"run", "--rm", "--entrypoint", "/bin/bash"}
+	args = append(args, mountArgs(req.Mounts)...)
+	args = append(args, req.Image, "-c", req.Script)
+
+	cmd := exec.Command("docker", args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker run failed: %w", err)
+	}
+	return nil
+}
+
+func mountArgs(mounts []Mount) []string {
+	var args []string
+	for _, m := range mounts {
+		if m.Source == "" {
+			// Anonymous volume: shadows the bind mount at this path.
+			args = append(args, "-v", m.Target)
+		} else {
+			args = append(args, "-v", fmt.Sprintf("%s:%s", m.Source, m.Target))
+		}
+	}
+	return args
 }
 
 // RemoveImage removes a Docker image.

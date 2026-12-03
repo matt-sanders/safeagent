@@ -21,6 +21,9 @@ type Docker interface {
 	BuildImage(req BuildRequest) error
 	// Run starts an interactive, ephemeral container attached to the terminal.
 	Run(req RunRequest) error
+	// RunTask runs a non-interactive, ephemeral container that executes a
+	// bash script, bypassing the image's entrypoint.
+	RunTask(req TaskRequest) error
 	// RemoveImage removes an image by reference.
 	RemoveImage(ref string) error
 	// ListImages returns the references of every image in the safeagent
@@ -38,6 +41,17 @@ type BuildRequest struct {
 	Tag        string
 	Dockerfile string
 	BuildArgs  map[string]string
+	// ContextFiles are extra files written into the build context, keyed by
+	// file name, so the Dockerfile can COPY them.
+	ContextFiles map[string]string
+}
+
+// TaskRequest describes a non-interactive container run: Script is run with
+// bash in Image, with Mounts.
+type TaskRequest struct {
+	Image  string
+	Mounts []Mount
+	Script string
 }
 
 // Mount is a bind mount from host to container. An empty Source means an

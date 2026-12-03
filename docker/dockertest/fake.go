@@ -19,11 +19,13 @@ type Fake struct {
 
 	Builds  []docker.BuildRequest
 	Runs    []docker.RunRequest
+	Tasks   []docker.TaskRequest
 	Removed []string
 
 	// Errors injected per operation, returned instead of acting.
 	BuildErr  error
 	RunErr    error
+	TaskErr   error
 	RemoveErr error
 }
 
@@ -57,6 +59,7 @@ func (f *Fake) Images() []string {
 // BuildImage records the build and adds the tag to the image set.
 func (f *Fake) BuildImage(req docker.BuildRequest) error {
 	req.BuildArgs = maps.Clone(req.BuildArgs)
+	req.ContextFiles = maps.Clone(req.ContextFiles)
 	f.Builds = append(f.Builds, req)
 	if f.BuildErr != nil {
 		return f.BuildErr
@@ -72,6 +75,13 @@ func (f *Fake) Run(req docker.RunRequest) error {
 	req.Command = slices.Clone(req.Command)
 	f.Runs = append(f.Runs, req)
 	return f.RunErr
+}
+
+// RunTask records the task.
+func (f *Fake) RunTask(req docker.TaskRequest) error {
+	req.Mounts = slices.Clone(req.Mounts)
+	f.Tasks = append(f.Tasks, req)
+	return f.TaskErr
 }
 
 // RemoveImage records the removal and drops the image. Removing a missing

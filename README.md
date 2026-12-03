@@ -41,6 +41,7 @@ v2 renamed the core nouns, so it doesn't read or migrate any data from older ver
   profiles/<id>/claude/       # the Profile's Claude config, mounted at /claude
   profiles/<id>/Dockerfile    # the Profile's Dockerfile fragment
   stacks/<id>/Dockerfile      # the Stack's Dockerfile fragment
+  claude-install/             # Claude Code itself, shared by every Session
 ```
 
 If you used an older version, set things up again (or copy files across by hand). Old data and images are left alone. See [ADR 0001](docs/adr/0001-v2-clean-break-with-id-backed-names.md) for the reasoning.
@@ -227,6 +228,16 @@ Common files you may want to configure (per Profile):
 - `~/.safeagent/v2/profiles/<id>/claude/CLAUDE.md`
 
 Settings, plugins and `CLAUDE.md` are **not** shared between Profiles (yet).
+
+### Claude Code updates
+
+Claude Code isn't built into Images. It lives in `~/.safeagent/v2/claude-install`, which every Session mounts at `~/.local/share/claude` (where Claude keeps its installed versions). So when Claude auto-updates mid-Session and says "restart to apply", the new version is waiting in your next Session. No rebuild needed.
+
+- Building or rebuilding an Image also installs the latest Claude Code into that folder, using a throwaway container of the new Image.
+- On every start, the container's entrypoint points `~/.local/bin/claude` at the newest version in the folder (installing Claude first if the folder is empty). This applies to `--shell` Sessions too.
+- `~/.local/bin` itself is left alone, so anything your Dockerfile fragments install there still works.
+
+Images built before this change still have Claude baked in and won't work with the shared folder, so run `safeagent image rebuild --all` once after updating safeagent.
 
 ## Git Worktrees
 

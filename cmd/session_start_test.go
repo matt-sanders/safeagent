@@ -115,6 +115,7 @@ func TestStartRunsWithProjectMountClaudeMountWorkdirAndLabels(t *testing.T) {
 	wantMounts := []docker.Mount{
 		{Source: root, Target: root},
 		{Source: filepath.Join(env.ConfigRoot, "profiles", pid, "claude"), Target: "/claude"},
+		{Source: filepath.Join(env.ConfigRoot, "claude-install"), Target: "/home/developer/.local/share/claude"},
 	}
 	if !slices.Equal(run.Mounts, wantMounts) {
 		t.Fatalf("mounts %+v, want %+v", run.Mounts, wantMounts)
@@ -189,5 +190,46 @@ func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBuildingAnImageInstallsClaudeIntoTheSharedFolder(t *testing.T) {
+	env := setup(t)
+
+	env.MustRun("--profile", "work", "--stack", "node22")
+
+	if len(env.Docker.Builds) != 1 {
+		t.Fatalf("expected one build, got %d", len(env.Docker.Builds))
+	}
+	build := env.Docker.Builds[0]
+	if build.ContextFiles["entrypoint.sh"] == "" {
+		t.Fatalf("build is missing the entrypoint script, got context files %v", build.ContextFiles)
+	}
+	if strings.Contains(build.Dockerfile, "claude.ai/install.sh") {
+		t.Fatalf("Claude should not be installed in the image:\n%s", build.Dockerfile)
+	}
+	if len(env.Docker.Tasks) != 1 {
+		t.Fatalf("expected one install task, got %+v", env.Docker.Tasks)
+	}
+	task := env.Docker.Tasks[0]
+	install := filepath.Join(env.ConfigRoot, "claude-install")
+	wantMounts := []docker.Mount{{Source: install, Target: "/home/developer/.local/share/claude"}}
+	if task.Image != build.Tag || !slices.Equal(task.Mounts, wantMounts) || !strings.Contains(task.Script, "claude.ai/install.sh") {
+		t.Fatalf("install task %+v, want image %s with mounts %+v running the installer", task, build.Tag, wantMounts)
+	}
+	if info, err := os.Stat(install); err != nil || !info.IsDir() {
+		t.Fatalf("shared install folder should exist on the host: %v", err)
+	}
+}
+
+func TestStartingWithABuiltImageSkipsTheInstall(t *testing.T) {
+	env := setup(t)
+	env.MustRun("project", "create", "--profile", "work", "--stack", "node22")
+	env.Docker.AddImage("safeagent/" + stackID(t, env, "node22") + ":" + profileID(t, env, "work"))
+
+	env.MustRun()
+
+	if len(env.Docker.Tasks) != 0 {
+		t.Fatalf("expected no install task, got %+v", env.Docker.Tasks)
 	}
 }

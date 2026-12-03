@@ -8,7 +8,6 @@
 FROM buildpack-deps:trixie
 
 ENV CLAUDE_CONFIG_DIR=/claude
-ARG CLAUDE_CODE_VERSION=latest
 
 # Install dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -75,8 +74,12 @@ RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/home/$USERNAME/.local/bin:${PATH}"
 
-# Install Claude
-RUN curl -fsSL https://claude.ai/install.sh | bash
+# Claude Code isn't installed in the image. safeagent installs it into a host
+# folder shared by every Session (mounted at ~/.local/share/claude) when it
+# builds an Image, so Claude's auto-updates persist. The entrypoint points
+# ~/.local/bin/claude at the newest installed version on every start.
+RUN mkdir -p /home/$USERNAME/.local/share/claude
+COPY --chmod=755 entrypoint.sh /usr/local/bin/safeagent-entrypoint
 
 # Install NVM
 ARG NVM_VERSION=0.40.4
@@ -93,4 +96,4 @@ RUN wget -qO- https://get.pnpm.io/install.sh | ENV="$HOME/.zshrc" SHELL="$(which
 
 # {{PROFILE_EXTENSIONS}}
 
-ENTRYPOINT ["/bin/zsh"]
+ENTRYPOINT ["/usr/local/bin/safeagent-entrypoint", "/bin/zsh"]
