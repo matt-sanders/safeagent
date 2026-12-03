@@ -33,8 +33,16 @@ func Dockerfile(configRoot string, st stack.Stack, p profile.Profile) (string, e
 // install folder: Claude Code's own versions folder.
 const ClaudeInstallMountPath = "/home/developer/.local/share/claude"
 
-// claudeInstallScript installs (or updates to) the latest Claude Code.
-const claudeInstallScript = "curl -fsSL https://claude.ai/install.sh | bash"
+// claudeInstallScript installs (or updates to) the latest Claude Code, unless
+// the shared folder already has it: the release service's "latest" file is a
+// few bytes, while the installer downloads the whole binary every time. If the
+// version lookup fails, it falls through to the installer.
+const claudeInstallScript = `latest=$(curl -fsSL https://downloads.claude.ai/claude-code-releases/latest 2>/dev/null)
+if [ -n "$latest" ] && [ -x "$HOME/.local/share/claude/versions/$latest" ]; then
+  echo "Claude Code $latest is already installed."
+  exit 0
+fi
+curl -fsSL https://claude.ai/install.sh | bash`
 
 // ClaudeInstallDir is the host folder, shared by every Image and Session, that
 // holds Claude Code's installed versions. Keeping it outside the Images means

@@ -233,7 +233,7 @@ Settings, plugins and `CLAUDE.md` are **not** shared between Profiles (yet).
 
 Claude Code isn't built into Images. It lives in `~/.safeagent/v2/claude-install`, which every Session mounts at `~/.local/share/claude` (where Claude keeps its installed versions). So when Claude auto-updates mid-Session and says "restart to apply", the new version is waiting in your next Session. No rebuild needed.
 
-- Building or rebuilding an Image also installs the latest Claude Code into that folder, using a throwaway container of the new Image.
+- Building or rebuilding an Image also installs the latest Claude Code into that folder, using a throwaway container of the new Image. If the folder already has the latest version, the download is skipped, so `image rebuild --all` downloads Claude at most once.
 - On every start, the container's entrypoint points `~/.local/bin/claude` at the newest version in the folder (installing Claude first if the folder is empty). This applies to `--shell` Sessions too.
 - `~/.local/bin` itself is left alone, so anything your Dockerfile fragments install there still works.
 
